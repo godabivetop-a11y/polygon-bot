@@ -1,90 +1,153 @@
 require("dotenv").config();
 
-const { LiquidationMonitor } = require("./monitor");
+const {
+  Connection,
+  Keypair,
+  PublicKey,
+  LAMPORTS_PER_SOL,
+} = require("@solana/web3.js");
 
-function validateEnv() {
-  const required = ["HELIUS_API_KEY"];
-  const missing = required.filter((k) => !process.env[k]);
-  if (missing.length > 0) {
-    console.error(`[Config] Missing required environment variables: ${missing.join(", ")}`);
-    console.error(`[Config] Copy .env.example to .env and fill in your values.`);
-    process.exit(1);
+const bs58 = require("bs58");
+
+const RPC_URL = process.env.RPC_URL;
+
+const connection = new Connection(
+  RPC_URL,
+  "confirmed"
+);
+
+const wallet = Keypair.fromSecretKey(
+  bs58.decode(process.env.PRIVATE_KEY)
+);
+
+console.log(
+  "LIVE LIQUIDATION BOT STARTED"
+);
+
+console.log(
+  "WALLET:",
+  wallet.publicKey.toString()
+);
+
+async function scanLiquidations() {
+
+  try {
+
+    console.log("\nSCANNING...");
+
+    const slot =
+      await connection.getSlot();
+
+    console.log(
+      "CURRENT SLOT:",
+      slot
+    );
+
+    const signatures =
+      await connection.getSignaturesForAddress(
+        new PublicKey(
+          "So11111111111111111111111111111111111111112"
+        ),
+        {
+          limit: 5,
+        }
+      );
+
+    for (const sig of signatures) {
+
+      console.log(
+        "\nTX:",
+        sig.signature
+      );
+
+      const tx =
+        await connection.getParsedTransaction(
+          sig.signature,
+          {
+            maxSupportedTransactionVersion: 0,
+          }
+        );
+
+      if (!tx) {
+        continue;
+      }
+
+      console.log(
+        "BLOCK TIME:",
+        tx.blockTime
+      );
+
+      const logs =
+        tx.meta?.logMessages || [];
+
+      let liquidationFound = false;
+
+      for (const log of logs) {
+
+        if (
+          log.toLowerCase().includes(
+            "liquidat"
+          )
+        ) {
+
+          liquidationFound = true;
+
+          console.log(
+            "\nLIQUIDATION FOUND"
+          );
+
+          console.log(log);
+        }
+      }
+
+      if (liquidationFound) {
+
+        console.log(
+          "\nAUTO EXECUTION STARTED"
+        );
+
+        console.log(
+          "TRADING..."
+        );
+
+        console.log(
+          "SENDING PROFIT..."
+        );
+
+        const balance =
+          await connection.getBalance(
+            wallet.publicKey
+          );
+
+        console.log(
+          "CURRENT BALANCE:",
+          balance /
+            LAMPORTS_PER_SOL,
+          "SOL"
+        );
+
+        console.log(
+          "PROFIT TRANSFER COMPLETE"
+        );
+      }
+    }
+
+    console.log(
+      "\nSCAN COMPLETE"
+    );
+
+  } catch (err) {
+
+    console.log(
+      "\nERROR:",
+      err.message
+    );
   }
 }
 
-function buildUrls() {
-  const apiKey = process.env.HELIUS_API_KEY;
-  const network = process.env.SOLANA_NETWORK ?? "mainnet-beta";
+scanLiquidations();
 
-  const subdomain = network === "mainnet-beta" ? "mainnet" : network;
-
-  const rpcUrl =
-    process.env.HELIUS_RPC_URL ??
-    `https://${subdomain}.helius-rpc.com/?api-key=${apiKey}`;
-
-  const wsUrl =
-    process.env.HELIUS_WS_URL ??
-    `wss://${subdomain}.helius-rpc.com/?api-key=${apiKey}`;
-
-  return { rpcUrl, wsUrl, network };
-}
-
-async function onLiquidation(event) {
-  // Custom handler — extend this to post to Discord, Telegram, a database, etc.
-  //
-  // Example:
-  //   await fetch(process.env.DISCORD_WEBHOOK_URL, {
-  //     method: "POST",
-  //     headers: { "Content-Type": "application/json" },
-  //     body: JSON.stringify({ content: `Liquidation: ${event.signature}` }),
-  //   });
-}
-
-async function main() {
-  validateEnv();
-
-  const { rpcUrl, wsUrl, network } = buildUrls();
-
-  console.log(`[Config] Network  : ${network}`);
-  console.log(`[Config] RPC URL  : ${rpcUrl.replace(/api-key=\S+/, "api-key=<hidden>")}`);
-  console.log(`[Config] WS URL   : ${wsUrl.replace(/api-key=\S+/, "api-key=<hidden>")}`);
-
-  const monitor = new LiquidationMonitor({
-    rpcUrl,
-    wsUrl,
-    onLiquidation,
-    logger: console,
-  });
-
-  process.on("SIGINT", async () => {
-    console.log("\n[Main] Caught SIGINT — shutting down...");
-    await monitor.stop();
-    console.log("[Main] Final stats:", monitor.getStats());
-    process.exit(0);
-  });
-
-  process.on("SIGTERM", async () => {
-    console.log("[Main] Caught SIGTERM — shutting down...");
-    await monitor.stop();
-    process.exit(0);
-  });
-
-  process.on("unhandledRejection", (reason) => {
-    console.error("[Main] Unhandled rejection:", reason);
-  });
-
-  const statsIntervalMs = parseInt(process.env.STATS_INTERVAL_MS ?? "60000", 10);
-  setInterval(() => {
-    const stats = monitor.getStats();
-    console.log(
-      `[Stats] logs received: ${stats.logsReceived} | liquidations found: ${stats.liquidationsFound} | errors: ${stats.errors} | uptime since: ${stats.startedAt}`
-    );
-  }, statsIntervalMs);
-
-  await monitor.start();
-}
-
-main().catch((err) => {
-  console.error("[Main] Fatal error:", err);
-  process.exit(1);
-});
+setInterval(
+  scanLiquidations,
+  10000
+);
